@@ -104,7 +104,7 @@ function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){retur
 function fmt(v,d){if(v==null)return '–';d=d==null?1:d;return v.toLocaleString('de-DE',{minimumFractionDigits:d,maximumFractionDigits:d})}
 function isNum(v){return typeof v==='number'&&isFinite(v)}
 
-var state={days:{},settings:{name:'Marie Janzen',az:'42S0616478'},date:todayStr(),slot:autoSlot(),tab:'heute',profile:'gdb',range:'30',from:'',to:'',opt:{nicht:true,gut:true,notiz:false,med:false},meds:[],mode:'local'};
+var state={days:{},settings:{name:'',az:''},date:todayStr(),slot:autoSlot(),tab:'heute',profile:'gdb',range:'30',from:'',to:'',opt:{nicht:true,gut:true,notiz:false,med:false},meds:[],mode:'local'};
 var draft={},dirty=false,msgText='';
 var store={saveDay:null,saveSettings:null};
 var TYPES={A:'Antrieb & Vitalität',B:'Kognitive Funktionen',C:'Soziale Interaktion',D:'Emotionale Regulation'};
@@ -152,14 +152,19 @@ async function loadAll(){
     if(!D){m[k]=L;up.push(k);return}
     var ch=false,mg=Object.assign({},D);
     SL.forEach(function(sl){if(L[sl]&&(!D[sl]||(L[sl].ts&&(!D[sl].ts||L[sl].ts>D[sl].ts)))){mg[sl]=L[sl];ch=true}});
+    if(L.check&&(!D.check||L.check.ts>D.check.ts)){mg.check=L.check;ch=true}
     if((L.eintraege||[]).length>(D.eintraege||[]).length){mg.eintraege=L.eintraege;ch=true}
     if(ch){m[k]=mg;up.push(k)}
   });
   state.days=m;
   for(var i=0;i<up.length;i++){var u=await sb.from('days').upsert({user_id:uid,date:up[i],data:m[up[i]]},{onConflict:'user_id,date'});if(u.error)throw u.error}
   state.restored=up.length;
+  /* Name/Aktenzeichen: Kopie auf diesem Gerät behalten, falls in der Datenbank noch nichts steht. */
+  var ls={};try{var sj=JSON.parse(localStorage.getItem(LS_KEY)||'null');if(sj&&sj.settings)ls=sj.settings}catch(e){}
+  state.settings={name:ls.name||state.settings.name,az:ls.az||state.settings.az};
   var s2=await sb.from('settings').select('name,az,meds').maybeSingle();
   if(s2.data){state.settings=Object.assign(state.settings,{name:s2.data.name||state.settings.name,az:s2.data.az||state.settings.az});state.meds=Array.isArray(s2.data.meds)?s2.data.meds:[]}
+  if((state.settings.name||state.settings.az)&&!s2.error&&(!s2.data||!s2.data.name||!s2.data.az)){await sb.from('settings').upsert({user_id:uid,name:state.settings.name,az:state.settings.az,meds:s2.data&&Array.isArray(s2.data.meds)?s2.data.meds:state.meds},{onConflict:'user_id'})}
   localSave();
 }
 async function startSession(session){
@@ -289,7 +294,7 @@ function nudgeHTML(){
 }
 function heuteHTML(){
   var isToday=state.date===todayStr();
-  return '<div class="card"><div class="datebar"><button class="ghost" data-act="prev" aria-label="Vorheriger Tag">‹</button><div class="d" id="dlabel">'+esc(dlong(state.date))+'</div><button class="ghost" data-act="next" aria-label="Nächster Tag" '+(isToday?'disabled':'')+'>›</button></div>'+(isToday?'':'<div style="text-align:center;margin-top:6px"><button class="ghost" data-act="today">Zu heute</button></div>')+'</div><div id="nudge">'+nudgeHTML()+'</div><div class="slots" id="slots" role="tablist">'+slotsHTML()+'</div><div class="card" id="form">'+formHTML()+'</div><div class="card" id="meds">'+medsHTML()+'</div><div class="card" id="ents">'+entsHTML()+'</div>';
+  return '<div class="card"><div class="datebar"><button class="ghost" data-act="prev" aria-label="Vorheriger Tag">‹</button><div class="d" id="dlabel">'+esc(dlong(state.date))+'</div><button class="ghost" data-act="next" aria-label="Nächster Tag" '+(isToday?'disabled':'')+'>›</button></div>'+(isToday?'':'<div style="text-align:center;margin-top:6px"><button class="ghost" data-act="today">Zu heute</button></div>')+'</div><div id="nudge">'+nudgeHTML()+'</div><div class="slots" id="slots" role="tablist">'+slotsHTML()+'</div><div class="card" id="form">'+formHTML()+'</div><div class="card" id="check">'+checkHTML()+'</div><div class="card" id="meds">'+medsHTML()+'</div><div class="card" id="ents">'+entsHTML()+'</div>';
 }
 function updateMood(){
   var v=isNum(draft.stimmung)?draft.stimmung:null;
@@ -352,6 +357,31 @@ function entCSV(){
   var m=reportModel(),rows=[['Wochentag','Datum','Belastungstyp','Intensität (0-10)','Konkrete Situation & Auswirkung','Zeitaufwand / Fremdhilfe']];
   m.keys.forEach(function(k){(state.days[k].eintraege||[]).forEach(function(e){rows.push([pdate(k).toLocaleDateString('de-DE',{weekday:'long'}),dshort(k),e.typ+' - '+(TYPES[e.typ]||''),e.int,e.text||'',e.hilfe||''])})});
   return '﻿'+rows.map(function(r){return r.map(function(c){c=String(c).replace(/"/g,'""');return /[;"\n]/.test(c)?'"'+c+'"':c}).join(';')}).join('\r\n');
+}
+
+/* ---------- Alltags-Check (konkrete Folgen zählen) ---------- */
+var CHK=[['bett','Nicht oder erst sehr spät aus dem Bett gekommen'],['pflege','Körperpflege ausgelassen'],['haushalt','Haushalt liegen geblieben'],['erledigen','Einkauf, Termin oder Weg nicht geschafft'],['kontakt','Kontakt abgesagt oder gemieden'],['konflikt','Konflikt mit anderen'],['angst','Panik oder starke Angstattacke'],['fehlzeit','Schule/Praktikum gefehlt'],['frueher','Schule/Praktikum früher gegangen'],['hilfe','Hilfe oder Begleitung gebraucht'],['gehen','Gehen, Stehen oder Treppen stark eingeschränkt'],['kompr','Anziehen/Kompression nur mit Hilfe oder gar nicht']];
+function checkHTML(){
+  var c=(state.days[state.date]||{}).check||{},items=c.items||[];
+  return '<h2>Alltags-Check</h2><p class="hint" style="margin-top:0">Was traf an diesem Tag zu? Antippen speichert sofort. Auch gute Tage eintragen („Nichts davon“), sonst stimmt die Zählung nicht.</p><div class="chips">'+CHK.map(function(x){return '<button data-act="chk" data-v="'+x[0]+'" aria-pressed="'+(items.indexOf(x[0])>=0)+'">'+x[1]+'</button>'}).join('')+'<button data-act="chk" data-v="nichts" aria-pressed="'+(!!c.done&&!items.length)+'">Nichts davon</button></div><div class="msg" id="cmsg" role="status"></div>';
+}
+function toggleChk(v){
+  var day=Object.assign({},state.days[state.date]||{});day.date=state.date;
+  var old=day.check||{},items=(old.items||[]).slice(),done=true;
+  if(v==='nichts'){if(old.done&&!items.length)done=false;items=[]}
+  else{var i=items.indexOf(v);if(i>=0){items.splice(i,1);if(!items.length)done=false}else items.push(v)}
+  day.check={items:items,done:done,ts:new Date().toISOString()};
+  var say=function(t){var m=document.getElementById('cmsg');if(m)m.textContent=t};
+  var p=store.saveDay(state.date,day);
+  var e=document.getElementById('check');if(e)e.innerHTML=checkHTML();
+  p.then(function(){say('Gespeichert ✓')}).catch(function(){say('Speichern hat nicht geklappt. Bitte noch einmal versuchen.')});
+}
+function checkReportHTML(keys){
+  var ds=keys.filter(function(k){var c=state.days[k].check;return c&&c.done});
+  if(!ds.length)return '';
+  var n=ds.length,none=ds.filter(function(k){return !state.days[k].check.items.length}).length;
+  var rows=CHK.map(function(x){return {t:x[1],c:ds.filter(function(k){return state.days[k].check.items.indexOf(x[0])>=0}).length}}).filter(function(x){return x.c}).sort(function(a,b){return b.c-a.c});
+  return '<h3>Konkrete Folgen im Alltag</h3><p style="font-size:12px;margin:2px 0">Ausgewertet: '+n+' Tage mit ausgefülltem Alltags-Check. Davon ohne eine dieser Folgen: '+none+'.</p>'+(rows.length?'<table><tr><th>Folge</th><th class="n">Tage</th><th class="n">Anteil</th></tr>'+rows.map(function(x){return '<tr><td>'+x.t+'</td><td class="n">'+x.c+' von '+n+'</td><td class="n">'+Math.round(x.c/n*100)+' %</td></tr>'}).join('')+'</table>':'');
 }
 
 /* ---------- Medikation ---------- */
@@ -525,6 +555,7 @@ function reportHTML(full){
   h+='<p>Die folgenden Angaben beruhen auf meiner täglichen Selbsteinschätzung (morgens, mittags, abends) auf einer Skala von 0 bis 10. Stimmung: 0 = sehr schlecht, 10 = sehr gut. Angst und Schmerzen: 0 = nicht vorhanden, 10 = maximal. Es handelt sich um eigene Aufzeichnungen, nicht um eine ärztliche Diagnose.'+(psy?' Sie sollen als Gesprächsgrundlage dienen.':'')+'</p>';
   if(!m.keys.length)return h+'<p><i>Im gewählten Zeitraum gibt es keine Einträge.</i></p>';
   h+='<h3>Zusammenfassung</h3><ul style="margin:4px 0;padding-left:18px"><li>Dokumentierte Tage: '+st.dayCount+' von '+st.cal+'</li><li>Durchschnitt Stimmung: '+fmt(st.avg.stimmung)+' · Angst: '+fmt(st.avg.angst)+' · Schmerzen: '+fmt(st.avg.schmerz)+'</li><li>Tage mit einer durchschnittlichen Stimmung von 4 oder schlechter: '+st.low+'</li><li>Tage mit Angst von 7 oder höher (mind. einmal am Tag): '+st.hiA+'</li><li>Tage mit Schmerzen von 7 oder höher (mind. einmal am Tag): '+st.hiS+'</li>'+(st.sleepN?'<li>Nächte mit schlechtem Schlaf: '+st.badSleep+' von '+st.sleepN+' dokumentierten</li>':'')+(st.ent.total?'<li>Erfasste Beeinträchtigungen im Alltag: '+st.ent.total+' (A: '+st.ent.A.n+', B: '+st.ent.B.n+', C: '+st.ent.C.n+', D: '+st.ent.D.n+')</li>':'')+'</ul>';
+  h+=checkReportHTML(m.keys);
   if(o.med)h+=medReportHTML(m.keys);
   h+='<h3>Durchschnitt nach Tageszeit</h3><table><tr><th></th><th class="n">Stimmung</th><th class="n">Angst</th><th class="n">Schmerzen</th></tr>'+SL.map(function(s){return '<tr><td>'+SLN[s]+'</td><td class="n">'+fmt(st.slot[s].stimmung)+'</td><td class="n">'+fmt(st.slot[s].angst)+'</td><td class="n">'+fmt(st.slot[s].schmerz)+'</td></tr>'}).join('')+'</table>';
   h+='<h3>Einzelne Tage</h3><p style="font-size:12px;margin:2px 0">Werte: morgens / mittags / abends</p><table><tr><th>Datum</th><th class="n">Stimmung</th><th class="n">Angst</th><th class="n">Schmerzen</th><th class="n">Schlaf</th></tr>'+m.keys.map(function(k){var d=state.days[k];return '<tr><td>'+dshort(k).slice(0,6)+dshort(k).slice(8)+'</td><td class="n">'+trio(d,'stimmung')+'</td><td class="n">'+trio(d,'angst')+'</td><td class="n">'+trio(d,'schmerz')+'</td><td class="n">'+esc(d.morgen&&d.morgen.schlaf||'–')+'</td></tr>'}).join('')+'</table>';
@@ -622,6 +653,7 @@ function onData(){
   if(state.tab==='heute'){
     if(!dirty){loadDraft();var f=document.getElementById('form');if(f){f.innerHTML=formHTML();updateMood()}}
     refreshSlots();
+    var ce=document.getElementById('check');if(ce)ce.innerHTML=checkHTML();
     var me=document.getElementById('meds');if(me&&!me.contains(document.activeElement))me.innerHTML=medsHTML();
     var en=document.getElementById('ents');if(en&&!en.contains(document.activeElement))en.innerHTML=entsHTML();
   }else renderView();
@@ -653,6 +685,7 @@ document.addEventListener('click',function(ev){
   else if(a==='smiley'){draft.stimmung=+v;dirty=true;var f4=document.getElementById('form');f4.innerHTML=formHTML();updateMood()}
   else if(a==='profile'){state.profile=v;state.opt=v==='psy'?{nicht:true,gut:true,notiz:true,med:true}:{nicht:true,gut:true,notiz:false,med:false};renderView()}
   else if(a==='pdf'){openPdf()}
+  else if(a==='chk'){toggleChk(v)}
   else if(a==='addbedarf'){addBedarf()}
   else if(a==='delbedarf'){delBedarf(+v)}
   else if(a==='addmed'){state.meds.push({id:'m'+Date.now(),name:'',dose:'',slot:'morgen',kind:'med'});store.saveSettings();renderView()}
