@@ -104,7 +104,7 @@ function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){retur
 function fmt(v,d){if(v==null)return '–';d=d==null?1:d;return v.toLocaleString('de-DE',{minimumFractionDigits:d,maximumFractionDigits:d})}
 function isNum(v){return typeof v==='number'&&isFinite(v)}
 
-var state={days:{},settings:{name:'',az:''},date:todayStr(),slot:autoSlot(),tab:'heute',profile:'gdb',range:'30',from:'',to:'',opt:{nicht:true,gut:true,notiz:false,med:false},meds:[],mode:'local'};
+var state={days:{},settings:{name:'',az:''},date:todayStr(),slot:autoSlot(),tab:'heute',profile:'gdb',range:'30',from:'',to:'',opt:{nicht:true,gut:true,notiz:false,med:false,krise:false},meds:[],mode:'local'};
 var draft={},dirty=false,msgText='';
 var store={saveDay:null,saveSettings:null};
 var TYPES={A:'Antrieb & Vitalität',B:'Kognitive Funktionen',C:'Soziale Interaktion',D:'Emotionale Regulation'};
@@ -154,6 +154,7 @@ async function loadAll(){
     SL.forEach(function(sl){if(L[sl]&&(!D[sl]||(L[sl].ts&&(!D[sl].ts||L[sl].ts>D[sl].ts)))){mg[sl]=L[sl];ch=true}});
     if(L.check&&(!D.check||L.check.ts>D.check.ts)){mg.check=L.check;ch=true}
     if((L.eintraege||[]).length>(D.eintraege||[]).length){mg.eintraege=L.eintraege;ch=true}
+    if((L.krisen||[]).length>(D.krisen||[]).length){mg.krisen=L.krisen;ch=true}
     if(ch){m[k]=mg;up.push(k)}
   });
   state.days=m;
@@ -294,7 +295,7 @@ function nudgeHTML(){
 }
 function heuteHTML(){
   var isToday=state.date===todayStr();
-  return '<div class="card"><div class="datebar"><button class="ghost" data-act="prev" aria-label="Vorheriger Tag">‹</button><div class="d" id="dlabel">'+esc(dlong(state.date))+'</div><button class="ghost" data-act="next" aria-label="Nächster Tag" '+(isToday?'disabled':'')+'>›</button></div>'+(isToday?'':'<div style="text-align:center;margin-top:6px"><button class="ghost" data-act="today">Zu heute</button></div>')+'</div><div id="nudge">'+nudgeHTML()+'</div><div class="slots" id="slots" role="tablist">'+slotsHTML()+'</div><div class="card" id="form">'+formHTML()+'</div><div class="card" id="check">'+checkHTML()+'</div><div class="card" id="meds">'+medsHTML()+'</div><div class="card" id="ents">'+entsHTML()+'</div>';
+  return '<div class="card"><div class="datebar"><button class="ghost" data-act="prev" aria-label="Vorheriger Tag">‹</button><div class="d" id="dlabel">'+esc(dlong(state.date))+'</div><button class="ghost" data-act="next" aria-label="Nächster Tag" '+(isToday?'disabled':'')+'>›</button></div>'+(isToday?'':'<div style="text-align:center;margin-top:6px"><button class="ghost" data-act="today">Zu heute</button></div>')+'</div><div id="nudge">'+nudgeHTML()+'</div><div class="card" id="krise">'+kriseHTML()+'</div><div class="slots" id="slots" role="tablist">'+slotsHTML()+'</div><div class="card" id="form">'+formHTML()+'</div><div class="card" id="check">'+checkHTML()+'</div><div class="card" id="meds">'+medsHTML()+'</div><div class="card" id="ents">'+entsHTML()+'</div>';
 }
 function updateMood(){
   var v=isNum(draft.stimmung)?draft.stimmung:null;
@@ -382,6 +383,56 @@ function checkReportHTML(keys){
   var n=ds.length,none=ds.filter(function(k){return !state.days[k].check.items.length}).length;
   var rows=CHK.map(function(x){return {t:x[1],c:ds.filter(function(k){return state.days[k].check.items.indexOf(x[0])>=0}).length}}).filter(function(x){return x.c}).sort(function(a,b){return b.c-a.c});
   return '<h3>Konkrete Folgen im Alltag</h3><p style="font-size:12px;margin:2px 0">Ausgewertet: '+n+' Tage mit ausgefülltem Alltags-Check. Davon ohne eine dieser Folgen: '+none+'.</p>'+(rows.length?'<table><tr><th>Folge</th><th class="n">Tage</th><th class="n">Anteil</th></tr>'+rows.map(function(x){return '<tr><td>'+x.t+'</td><td class="n">'+x.c+' von '+n+'</td><td class="n">'+Math.round(x.c/n*100)+' %</td></tr>'}).join('')+'</table>':'');
+}
+
+/* ---------- Krisen-Eintrag ---------- */
+var KSTUFE=['ab und zu','immer wieder','drängend'];
+var KGETAN=['Mit jemandem gesprochen','TelefonSeelsorge kontaktiert','Klinik kontaktiert','Nicht allein geblieben','Unterricht/Arbeit unterbrochen','In die Klinik gefahren'];
+var KL_KEY='befinden_klinik';
+var kOpen=false,kDraft=newKrise(),kMsg='';
+function newKrise(){var n=new Date();return {zeit:pad(n.getHours())+':'+pad(n.getMinutes()),stufe:null,genau:null,getan:[],text:''}}
+function kUrgent(k){return k.stufe==='drängend'||k.genau==='ja'}
+function klinikNr(){try{return localStorage.getItem(KL_KEY)||''}catch(e){return ''}}
+function kChip(act,val,label,on){return '<button data-act="'+act+'" data-v="'+esc(val)+'" aria-pressed="'+!!on+'">'+esc(label)+'</button>'}
+function kHelpHTML(urgent){
+  var nr=klinikNr(),tel=nr.replace(/[^0-9+]/g,'');
+  var b='style="display:block;text-align:center;text-decoration:none;margin-top:8px"';
+  return '<div class="note">'+(urgent?'<b>Jetzt Hilfe holen.</b> Deine Vereinbarung mit der Klinik: Werden die Gedanken genauer, anrufen oder direkt hinfahren. Bleib nicht allein.':'<b>Wenn es stärker wird:</b> Klinik anrufen oder direkt hinfahren.')+
+    (tel?'<a class="ghost" '+b+' href="tel:'+esc(tel)+'">Klinik anrufen</a>':'')+
+    '<a class="ghost" '+b+' href="tel:112">112 (Notfall)</a><a class="ghost" '+b+' href="tel:08001110111">TelefonSeelsorge 0800 111 0 111</a><a class="ghost" '+b+' href="https://online.telefonseelsorge.de" target="_blank" rel="noopener">TelefonSeelsorge: Chat</a></div>';
+}
+function kriseHTML(){
+  var list=(state.days[state.date]||{}).krisen||[];
+  var h='<button class="ghost" data-act="ktoggle" aria-expanded="'+kOpen+'" style="width:100%;font-weight:600">🛟 Krise festhalten und Hilfe'+(list.length?' ('+list.length+')':'')+'</button>';
+  if(!kOpen)return h;
+  h+='<div id="khelp">'+kHelpHTML(kUrgent(kDraft))+'</div>';
+  h+='<label class="f">Uhrzeit</label><input type="text" data-k="zeit" value="'+esc(kDraft.zeit)+'" inputmode="numeric">';
+  h+='<label class="f">Wie stark sind die Gedanken?</label><div class="chips">'+KSTUFE.map(function(x){return kChip('kstufe',x,x,kDraft.stufe===x)}).join('')+'</div>';
+  h+='<label class="f">Sind sie genauer geworden oder gibt es einen Plan?</label><div class="chips">'+['nein','ja'].map(function(x){return kChip('kgenau',x,x,kDraft.genau===x)}).join('')+'</div>';
+  h+='<label class="f">Was hast du getan?</label><div class="chips">'+KGETAN.map(function(x){return kChip('kgetan',x,x,kDraft.getan.indexOf(x)>=0)}).join('')+'</div>';
+  h+='<label class="f">Was war gerade los? <span class="hint">(optional, Stichworte reichen)</span></label><textarea data-k="text">'+esc(kDraft.text)+'</textarea>';
+  h+='<div style="margin-top:12px"><button class="primary" data-act="ksave">Eintrag speichern</button></div><div class="msg" id="kmsg" role="status">'+esc(kMsg)+'</div>';
+  list.forEach(function(k,i){h+='<div class="entry"><div class="row sb"><b>'+esc(k.zeit)+' Uhr · '+esc(k.stufe)+' · genauer/Plan: '+esc(k.genau)+'</b><button class="ghost" data-act="kdel" data-v="'+i+'" style="min-height:36px;padding:4px 10px">Entfernen</button></div>'+(k.getan&&k.getan.length?'<div class="hint">'+esc(k.getan.join(', '))+'</div>':'')+(k.text?'<div>'+esc(k.text).replace(/\n/g,'<br>')+'</div>':'')+'</div>'});
+  h+='<label class="f">Telefonnummer deiner Klinik <span class="hint">(bleibt nur auf diesem Gerät)</span></label><input type="text" data-k="klinik" value="'+esc(klinikNr())+'" inputmode="tel">';
+  return h;
+}
+function rerenderKrise(){var e=document.getElementById('krise');if(e)e.innerHTML=kriseHTML()}
+function saveKrise(){
+  if(!kDraft.stufe||!kDraft.genau){kMsg='Bitte Stärke und Plan (nein/ja) antippen.';rerenderKrise();return}
+  var date=state.date,day=Object.assign({},state.days[date]||{});day.date=date;
+  var urgent=kUrgent(kDraft);
+  day.krisen=(day.krisen||[]).concat([{zeit:kDraft.zeit,stufe:kDraft.stufe,genau:kDraft.genau,getan:kDraft.getan.slice(),text:kDraft.text.trim(),ts:new Date().toISOString()}]);
+  store.saveDay(date,day).then(function(){kDraft=newKrise();kMsg='Gespeichert ✓';rerenderKrise();if(urgent){var h=document.getElementById('khelp');if(h)h.innerHTML=kHelpHTML(true)}}).catch(function(){kMsg='Speichern in der Datenbank hat nicht geklappt. Auf diesem Gerät ist eine Kopie.';rerenderKrise()});
+}
+function delKrise(i){
+  if(!confirm('Diesen Eintrag wirklich entfernen?'))return;
+  var day=Object.assign({},state.days[state.date]||{}),l=(day.krisen||[]).slice();l.splice(i,1);day.krisen=l;kMsg='';
+  store.saveDay(state.date,day).then(rerenderKrise);
+}
+function kriseReportHTML(keys){
+  var rows=[];keys.forEach(function(k){(state.days[k].krisen||[]).forEach(function(e){rows.push({k:k,e:e})})});
+  if(!rows.length)return '';
+  return '<h3>Krisen mit Suizidgedanken (Eigenschilderung)</h3><table><tr><th>Datum, Uhrzeit</th><th>Stärke</th><th>Genauer / Plan</th><th>Getan</th><th>Anlass</th></tr>'+rows.map(function(x){var e=x.e;return '<tr><td>'+dshort(x.k)+', '+esc(e.zeit)+'</td><td>'+esc(e.stufe)+'</td><td>'+esc(e.genau)+'</td><td>'+esc((e.getan||[]).join(', '))+'</td><td>'+esc(e.text||'')+'</td></tr>'}).join('')+'</table>';
 }
 
 /* ---------- Medikation ---------- */
@@ -556,6 +607,7 @@ function reportHTML(full){
   if(!m.keys.length)return h+'<p><i>Im gewählten Zeitraum gibt es keine Einträge.</i></p>';
   h+='<h3>Zusammenfassung</h3><ul style="margin:4px 0;padding-left:18px"><li>Dokumentierte Tage: '+st.dayCount+' von '+st.cal+'</li><li>Durchschnitt Stimmung: '+fmt(st.avg.stimmung)+' · Angst: '+fmt(st.avg.angst)+' · Schmerzen: '+fmt(st.avg.schmerz)+'</li><li>Tage mit einer durchschnittlichen Stimmung von 4 oder schlechter: '+st.low+'</li><li>Tage mit Angst von 7 oder höher (mind. einmal am Tag): '+st.hiA+'</li><li>Tage mit Schmerzen von 7 oder höher (mind. einmal am Tag): '+st.hiS+'</li>'+(st.sleepN?'<li>Nächte mit schlechtem Schlaf: '+st.badSleep+' von '+st.sleepN+' dokumentierten</li>':'')+(st.ent.total?'<li>Erfasste Beeinträchtigungen im Alltag: '+st.ent.total+' (A: '+st.ent.A.n+', B: '+st.ent.B.n+', C: '+st.ent.C.n+', D: '+st.ent.D.n+')</li>':'')+'</ul>';
   h+=checkReportHTML(m.keys);
+  if(o.krise)h+=kriseReportHTML(m.keys);
   if(o.med)h+=medReportHTML(m.keys);
   h+='<h3>Durchschnitt nach Tageszeit</h3><table><tr><th></th><th class="n">Stimmung</th><th class="n">Angst</th><th class="n">Schmerzen</th></tr>'+SL.map(function(s){return '<tr><td>'+SLN[s]+'</td><td class="n">'+fmt(st.slot[s].stimmung)+'</td><td class="n">'+fmt(st.slot[s].angst)+'</td><td class="n">'+fmt(st.slot[s].schmerz)+'</td></tr>'}).join('')+'</table>';
   h+='<h3>Einzelne Tage</h3><p style="font-size:12px;margin:2px 0">Werte: morgens / mittags / abends</p><table><tr><th>Datum</th><th class="n">Stimmung</th><th class="n">Angst</th><th class="n">Schmerzen</th><th class="n">Schlaf</th></tr>'+m.keys.map(function(k){var d=state.days[k];return '<tr><td>'+dshort(k).slice(0,6)+dshort(k).slice(8)+'</td><td class="n">'+trio(d,'stimmung')+'</td><td class="n">'+trio(d,'angst')+'</td><td class="n">'+trio(d,'schmerz')+'</td><td class="n">'+esc(d.morgen&&d.morgen.schlaf||'–')+'</td></tr>'}).join('')+'</table>';
@@ -612,6 +664,7 @@ function auswertungHTML(){
    '<div class="check"><input type="checkbox" id="o-gut" '+(state.opt.gut?'checked':'')+'><label for="o-gut">„Was gut lief“ aufnehmen</label></div>'+
    '<div class="check"><input type="checkbox" id="o-med" '+(state.opt.med?'checked':'')+'><label for="o-med">Medikation aufnehmen</label></div>'+
    '<div class="check"><input type="checkbox" id="o-notiz" '+(state.opt.notiz?'checked':'')+'><label for="o-notiz">Notizen und Sonstiges aufnehmen</label></div>'+
+   '<div class="check"><input type="checkbox" id="o-krise" '+(state.opt.krise?'checked':'')+'><label for="o-krise">Krisen-Einträge aufnehmen</label></div>'+
    '<div class="preview" id="preview">'+reportHTML(false)+'</div>'+
    '<div class="btns"><button class="ghost" data-act="copy">Bericht kopieren</button><button class="primary" data-act="pdf">Als PDF speichern oder drucken</button><button class="ghost" data-act="dlhtml" id="dlhtml">Als Datei speichern (HTML)</button><button class="ghost" data-act="dlcsv" id="dlcsv">Tabelle speichern (CSV für Excel)</button><button class="ghost" data-act="dlent">Beeinträchtigungen speichern (CSV wie Symptomtagebuch)</button></div><div class="msg" id="rmsg" role="status"></div><textarea id="fallback" style="display:none;margin-top:8px" readonly></textarea></div>';
   return h;
@@ -658,7 +711,7 @@ function onData(){
     var en=document.getElementById('ents');if(en&&!en.contains(document.activeElement))en.innerHTML=entsHTML();
   }else renderView();
 }
-function go(date,slot){state.date=date;if(slot)state.slot=slot;loadDraft();state.tab='heute';renderView()}
+function go(date,slot){kDraft=newKrise();kMsg='';state.date=date;if(slot)state.slot=slot;loadDraft();state.tab='heute';renderView()}
 
 document.addEventListener('click',function(ev){
   var el=ev.target.closest('[data-act]');if(!el||el.disabled)return;
@@ -683,9 +736,15 @@ document.addEventListener('click',function(ev){
   else if(a==='cancelent'){editIdx=null;entDraft={typ:entDraft.typ,int:null,text:'',hilfe:''};rerenderEnts()}
   else if(a==='rtab'){reflTab=v;var f3=document.getElementById('form');f3.innerHTML=formHTML();updateMood()}
   else if(a==='smiley'){draft.stimmung=+v;dirty=true;var f4=document.getElementById('form');f4.innerHTML=formHTML();updateMood()}
-  else if(a==='profile'){state.profile=v;state.opt=v==='psy'?{nicht:true,gut:true,notiz:true,med:true}:{nicht:true,gut:true,notiz:false,med:false};renderView()}
+  else if(a==='profile'){state.profile=v;state.opt=v==='psy'?{nicht:true,gut:true,notiz:true,med:true,krise:true}:{nicht:true,gut:true,notiz:false,med:false,krise:false};renderView()}
   else if(a==='pdf'){openPdf()}
   else if(a==='chk'){toggleChk(v)}
+  else if(a==='ktoggle'){kOpen=!kOpen;if(kOpen&&!kDraft.stufe)kDraft.zeit=newKrise().zeit;kMsg='';rerenderKrise()}
+  else if(a==='kstufe'){kDraft.stufe=v;rerenderKrise()}
+  else if(a==='kgenau'){kDraft.genau=v;rerenderKrise()}
+  else if(a==='kgetan'){var ki=kDraft.getan.indexOf(v);if(ki>=0)kDraft.getan.splice(ki,1);else kDraft.getan.push(v);rerenderKrise()}
+  else if(a==='ksave'){saveKrise()}
+  else if(a==='kdel'){delKrise(+v)}
   else if(a==='addbedarf'){addBedarf()}
   else if(a==='delbedarf'){delBedarf(+v)}
   else if(a==='addmed'){state.meds.push({id:'m'+Date.now(),name:'',dose:'',slot:'morgen',kind:'med'});store.saveSettings();renderView()}
@@ -700,6 +759,8 @@ document.addEventListener('input',function(ev){
   var fe=t.getAttribute&&t.getAttribute('data-ent');
   var mf=t.getAttribute&&t.getAttribute('data-mf');
   if(mf){var q2=mf.split('.');var mm=state.meds.filter(function(x){return x.id===q2[0]})[0];if(mm)mm[q2[1]]=t.value;return}
+  var kf=t.getAttribute&&t.getAttribute('data-k');
+  if(kf){if(kf==='klinik'){try{localStorage.setItem(KL_KEY,t.value)}catch(e){}}else kDraft[kf]=t.value;return}
   var fr=t.getAttribute&&t.getAttribute('data-refl');
   if(fr){var pr=fr.split('.');draft.refl=draft.refl||{};draft.refl[pr[0]]=draft.refl[pr[0]]||{};draft.refl[pr[0]][pr[1]]=t.value;dirty=true;return}
   if(fe){if(fe==='int'){entDraft.int=+t.value;t.classList.remove('unset');var ve=document.getElementById('val-ent');if(ve)ve.textContent=t.value}else entDraft[fe]=t.value;return}
@@ -719,6 +780,7 @@ document.addEventListener('change',function(ev){
   else if(t.id==='o-gut'){state.opt.gut=t.checked;refreshPreview()}
   else if(t.id==='o-notiz'){state.opt.notiz=t.checked;refreshPreview()}
   else if(t.id==='o-med'){state.opt.med=t.checked;refreshPreview()}
+  else if(t.id==='o-krise'){state.opt.krise=t.checked;refreshPreview()}
   else if(t.getAttribute&&t.getAttribute('data-med')){toggleMed(t.getAttribute('data-med'),t.checked)}
   else if(t.getAttribute&&t.getAttribute('data-mf')){store.saveSettings().then(function(){var x=document.getElementById('mgmsg');if(x)x.textContent='Gespeichert ✓'}).catch(function(){var x=document.getElementById('mgmsg');if(x)x.textContent='Speichern hat nicht geklappt.'})}
   else if(t.id==='rfrom'){state.from=t.value;renderView()}
