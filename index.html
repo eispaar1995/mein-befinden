@@ -70,12 +70,23 @@ td.n,th.n{text-align:center;white-space:nowrap}
 .btns{display:grid;gap:8px;margin-top:10px}
 h2{font-size:17px;margin:0 0 6px}
 .rtable{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:var(--surface);-webkit-overflow-scrolling:touch}.rtable table{min-width:640px;table-layout:fixed}.rtable th{font-size:13px;padding:8px 6px;background:var(--bg)}.rtable td{padding:4px;border-left:1px solid var(--line)}.rtable th.rrow{width:76px;text-align:center;position:sticky;left:0;z-index:1;border-bottom:1px solid var(--line)}.rtable .ri{font-size:22px}.rtable textarea{min-height:88px;font-size:14px;padding:6px;border-radius:8px}.smrow{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:6px 0 10px}.smrow button{display:flex;flex-direction:column;align-items:center;gap:2px;padding:10px 2px;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:12px;font:inherit;font-size:12px;min-height:74px}.smrow .sme{font-size:34px;line-height:1.1}.smrow button[aria-pressed=true]{border:2px solid var(--btn);background:var(--soft);font-weight:600}.rl{display:block;font-weight:600;font-size:14px;margin:12px 0 4px}.rl.pos{color:var(--s3)}.rl.neg{color:var(--s2)}.entry{border:1px solid var(--line);border-radius:12px;padding:10px;margin:8px 0;background:var(--bg)}
+
+.pl{border-radius:18px;padding:10px;margin:8px 0}
+.pl0{background:#EFE8FA}.pl1{background:#E3F1E8}.pl2{background:#FDF0D5}.pl3{background:#E2EFF8}.pl4{background:#FBE6EA}.pl5{background:#FCE9DC}.pl6{background:#ECEFD9}
+@media (prefers-color-scheme:dark){.pl0{background:#2b2638}.pl1{background:#1f2e26}.pl2{background:#33291a}.pl3{background:#1d2a35}.pl4{background:#35222a}.pl5{background:#352619}.pl6{background:#2a2d1b}}
+.pl h2{font-size:18px;margin:0 0 4px}.pl .card{margin:8px 0}
+.pw{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin:6px 0}
+.pw button{padding:8px 0;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:10px;font:inherit;font-size:13px;min-height:44px}
+.pw button[aria-pressed=true]{border:2px solid var(--btn);font-weight:700}
+.ptr{display:grid;grid-template-columns:1.3fr .9fr .8fr;gap:6px;margin:6px 0}
+.ptr input{width:100%;font:inherit;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
 </style>
 </head>
 <body>
 <header><div class="row sb"><h1>Mein Befinden</h1><button class="ghost" data-act="logout" style="min-height:36px;padding:4px 10px;font-size:13px">Abmelden</button></div><div id="status">Verbinde …</div></header>
 <nav id="tabs" role="tablist" style="display:none">
   <button role="tab" data-act="tab" data-v="heute">Heute</button>
+  <button role="tab" data-act="tab" data-v="planer">Planer</button>
   <button role="tab" data-act="tab" data-v="verlauf">Verlauf</button>
   <button role="tab" data-act="tab" data-v="auswertung">Auswertung</button>
 </nav>
@@ -155,6 +166,7 @@ async function loadAll(){
     if(L.check&&(!D.check||L.check.ts>D.check.ts)){mg.check=L.check;ch=true}
     if((L.eintraege||[]).length>(D.eintraege||[]).length){mg.eintraege=L.eintraege;ch=true}
     if((L.krisen||[]).length>(D.krisen||[]).length){mg.krisen=L.krisen;ch=true}
+    if(L.planer&&(!D.planer||(L.planer.ts&&(!D.planer.ts||L.planer.ts>D.planer.ts)))){mg.planer=L.planer;ch=true}
     if(ch){m[k]=mg;up.push(k)}
   });
   state.days=m;
@@ -694,11 +706,54 @@ async function doCopy(){
   catch(e){var f=document.getElementById('fallback');f.style.display='block';f.value=t;f.focus();f.select();msg.textContent='Automatisches Kopieren ist hier nicht möglich. Der Text steht unten, markiere ihn und kopiere ihn von Hand.'}
 }
 
+
+/* ---------- Planer: Morgen und Abend ---------- */
+var PEN=[['wenig','🌧️ wenig'],['mittel','⛅ mittel'],['viel','☀️ viel']];
+var PZU=['kein','leicht','stark'],PSC=['keine','leicht','mittel','stark'],PPA=['keine','1','2','mehr'];
+var WT=['So','Mo','Di','Mi','Do','Fr','Sa'];
+function newPlaner(){return {energie:null,schritt:'',termine:[],zucken:null,schmerz:null,panik:null,gut:'',los:''}}
+var pDraft=newPlaner(),pMsg='';
+function loadPlaner(){var d=state.days[state.date];pDraft=Object.assign(newPlaner(),JSON.parse(JSON.stringify(d&&d.planer||{})));if(!Array.isArray(pDraft.termine))pDraft.termine=[];pMsg=''}
+function pChip(act,val,label,on){return '<button data-act="'+act+'" data-v="'+esc(val)+'" aria-pressed="'+!!on+'">'+esc(label)+'</button>'}
+function pLos(t){
+  var m=/^(\d{1,2})[:.](\d{2})$/.exec((t.zeit||'').trim());var f=parseInt(t.fahrt,10);
+  if(!m||isNaN(f))return '';
+  var mins=(+m[1])*60+(+m[2])-f-15;if(mins<0)mins+=1440;
+  return pad(Math.floor(mins/60)%24)+':'+pad(mins%60);
+}
+function planerHTML(){
+  var d=pdate(state.date),wd=d.getDay(),isToday=state.date===todayStr();
+  var h='<div class="pl pl'+wd+'"><div class="card"><div class="datebar"><button class="ghost" data-act="pprev" aria-label="Vorheriger Tag">‹</button><div class="d">'+esc(dlong(state.date))+'</div><button class="ghost" data-act="pnext" aria-label="Nächster Tag" '+(isToday?'disabled':'')+'>›</button></div></div>';
+  h+='<div class="card"><h2>☀️ Morgen</h2><p class="hint" style="margin-top:0">Du musst nicht alles ausfüllen. Ein Tipp reicht.</p>';
+  h+='<label class="f">Wie viel Energie hast du heute?</label><div class="chips">'+PEN.map(function(x){return pChip('pen',x[0],x[1],pDraft.energie===x[0])}).join('')+'</div>';
+  h+='<label class="f">'+(pDraft.energie==='wenig'?'Ein Mini-Schritt, der heute reicht':'Was ist mir heute wichtig?')+'</label><input type="text" data-p="schritt" value="'+esc(pDraft.schritt)+'">';
+  h+='<label class="f">Termine <span class="hint">(Uhrzeit, Fahrzeit in Minuten, 15 Min. Puffer sind eingerechnet)</span></label>';
+  pDraft.termine.forEach(function(t,i){var l=pLos(t);h+='<div class="entry"><input type="text" data-pt="'+i+'.name" value="'+esc(t.name||'')+'" placeholder="Was? Wo?" aria-label="Termin"><div class="ptr"><input type="text" data-pt="'+i+'.zeit" value="'+esc(t.zeit||'')+'" placeholder="08:00" inputmode="numeric" aria-label="Uhrzeit"><input type="text" data-pt="'+i+'.fahrt" value="'+esc(t.fahrt||'')+'" placeholder="Fahrt min" inputmode="numeric" aria-label="Fahrzeit in Minuten"><button class="ghost" data-act="pdel" data-v="'+i+'" style="min-height:44px">Weg</button></div>'+'<div><b>'+(l?'Los um '+l+' Uhr':'')+'</b></div></div>'});
+  h+='<button class="ghost" data-act="padd">+ Termin</button></div>';
+  h+='<div class="card"><h2>🌙 Abend</h2><p class="hint" style="margin-top:0">Nur was du magst. Nichts davon ist eine Prüfung.</p>';
+  h+='<label class="f">Zucken, Unruhe im Körper</label><div class="chips">'+PZU.map(function(x){return pChip('pzu',x,x,pDraft.zucken===x)}).join('')+'</div>';
+  h+='<label class="f">Schmerzen heute</label><div class="chips">'+PSC.map(function(x){return pChip('psc',x,x,pDraft.schmerz===x)}).join('')+'</div>';
+  h+='<label class="f">Panikattacken heute</label><div class="chips">'+PPA.map(function(x){return pChip('ppa',x,x,pDraft.panik===x)}).join('')+'</div>';
+  h+='<label class="f">Was war heute gut, auch wenn es klein war?</label><textarea data-p="gut">'+esc(pDraft.gut)+'</textarea>';
+  h+='<label class="f">Was darf ich heute loslassen?</label><textarea data-p="los">'+esc(pDraft.los)+'</textarea></div>';
+  h+='<div class="card"><button class="primary" data-act="psave">Speichern</button><div class="msg" id="pmsg" role="status">'+esc(pMsg)+'</div></div></div>';
+  return h;
+}
+function rerenderPlaner(){var v=document.getElementById('view');if(state.tab==='planer'&&v)v.innerHTML=planerHTML()}
+function savePlaner(){
+  var date=state.date,day=Object.assign({},state.days[date]||{});day.date=date;
+  var pd=JSON.parse(JSON.stringify(pDraft));pd.termine=pd.termine.filter(function(t){return (t.name||'').trim()||(t.zeit||'').trim()});pd.ts=new Date().toISOString();
+  day.planer=pd;
+  pMsg='Speichere …';rerenderPlaner();
+  store.saveDay(date,day).then(function(){pMsg='Gespeichert ✓ ('+new Date().toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'})+' Uhr)';rerenderPlaner()}).catch(function(){pMsg='Speichern in der Datenbank hat nicht geklappt. Auf diesem Gerät ist eine Kopie.';rerenderPlaner()});
+}
+
 /* ---------- Rendering ---------- */
 function renderView(){
   var v=document.getElementById('view');
   document.querySelectorAll('#tabs button').forEach(function(b){b.setAttribute('aria-selected',String(b.getAttribute('data-v')===state.tab))});
   if(state.tab==='heute'){v.innerHTML=heuteHTML();updateMood()}
+  else if(state.tab==='planer')v.innerHTML=planerHTML();
   else if(state.tab==='verlauf')v.innerHTML=verlaufHTML();
   else{v.innerHTML=auswertungHTML();var r=range();bindChart(daysIn(r),r)}
 }
@@ -709,14 +764,15 @@ function onData(){
     var ce=document.getElementById('check');if(ce)ce.innerHTML=checkHTML();
     var me=document.getElementById('meds');if(me&&!me.contains(document.activeElement))me.innerHTML=medsHTML();
     var en=document.getElementById('ents');if(en&&!en.contains(document.activeElement))en.innerHTML=entsHTML();
-  }else renderView();
+  }else if(state.tab==='planer'){if(!(document.getElementById('view').contains(document.activeElement)&&document.activeElement.tagName!=='BODY'))rerenderPlaner()}
+  else renderView();
 }
 function go(date,slot){kDraft=newKrise();kMsg='';state.date=date;if(slot)state.slot=slot;loadDraft();state.tab='heute';renderView()}
 
 document.addEventListener('click',function(ev){
   var el=ev.target.closest('[data-act]');if(!el||el.disabled)return;
   var a=el.getAttribute('data-act'),v=el.getAttribute('data-v');
-  if(a==='tab'){state.tab=v;if(v==='heute')loadDraft();renderView()}
+  if(a==='tab'){state.tab=v;if(v==='heute')loadDraft();if(v==='planer')loadPlaner();renderView()}
   else if(a==='slot'){state.slot=v;loadDraft();renderView()}
   else if(a==='prev'){go(addDays(state.date,-1))}
   else if(a==='next'){if(state.date<todayStr())go(addDays(state.date,1))}
@@ -743,6 +799,15 @@ document.addEventListener('click',function(ev){
   else if(a==='kstufe'){kDraft.stufe=v;rerenderKrise()}
   else if(a==='kgenau'){kDraft.genau=v;rerenderKrise()}
   else if(a==='kgetan'){var ki=kDraft.getan.indexOf(v);if(ki>=0)kDraft.getan.splice(ki,1);else kDraft.getan.push(v);rerenderKrise()}
+  else if(a==='pen'){pDraft.energie=v;rerenderPlaner()}
+  else if(a==='pzu'){pDraft.zucken=v;rerenderPlaner()}
+  else if(a==='psc'){pDraft.schmerz=v;rerenderPlaner()}
+  else if(a==='ppa'){pDraft.panik=v;rerenderPlaner()}
+  else if(a==='padd'){pDraft.termine.push({name:'',zeit:'',fahrt:''});rerenderPlaner()}
+  else if(a==='pdel'){pDraft.termine.splice(+v,1);rerenderPlaner()}
+  else if(a==='psave'){savePlaner()}
+  else if(a==='pprev'){state.date=addDays(state.date,-1);loadPlaner();rerenderPlaner()}
+  else if(a==='pnext'){if(state.date<todayStr()){state.date=addDays(state.date,1);loadPlaner();rerenderPlaner()}}
   else if(a==='ksave'){saveKrise()}
   else if(a==='kdel'){delKrise(+v)}
   else if(a==='addbedarf'){addBedarf()}
@@ -759,6 +824,10 @@ document.addEventListener('input',function(ev){
   var fe=t.getAttribute&&t.getAttribute('data-ent');
   var mf=t.getAttribute&&t.getAttribute('data-mf');
   if(mf){var q2=mf.split('.');var mm=state.meds.filter(function(x){return x.id===q2[0]})[0];if(mm)mm[q2[1]]=t.value;return}
+  var pf=t.getAttribute&&t.getAttribute('data-p');
+  if(pf){pDraft[pf]=t.value;return}
+  var pt=t.getAttribute&&t.getAttribute('data-pt');
+  if(pt){var pq=pt.split('.');if(pDraft.termine[+pq[0]]){pDraft.termine[+pq[0]][pq[1]]=t.value;if(pq[1]!=='name'){var ls2=t.closest('.entry').querySelector('b');var lo=pLos(pDraft.termine[+pq[0]]);if(ls2)ls2.textContent=lo?'Los um '+lo+' Uhr':''}}return}
   var kf=t.getAttribute&&t.getAttribute('data-k');
   if(kf){if(kf==='klinik'){try{localStorage.setItem(KL_KEY,t.value)}catch(e){}}else kDraft[kf]=t.value;return}
   var fr=t.getAttribute&&t.getAttribute('data-refl');
